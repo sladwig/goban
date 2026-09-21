@@ -6,7 +6,8 @@ port module Main exposing (main)
 import Ant.Icon as AIcon
 import Ant.Icons as Icons
 import Basics
-import Board exposing (BoardSized(..), bs2Int, movesOf)
+import Board exposing (movesOf)
+import BoardSize exposing (BoardSize(..))
 import Browser
 import Browser.Dom as Bdom exposing (Viewport)
 import Browser.Events as BrowserE
@@ -77,6 +78,11 @@ type MenuState
     | PreGame
 
 
+type HandicapEditor
+    = NotEditingHandicap
+    | EditingHandicap (Maybe Position)
+
+
 type alias PlayingGameModel =
     { table : Viewport
     , message : Maybe String
@@ -84,11 +90,10 @@ type alias PlayingGameModel =
     , navKey : Nav.Key
     , currentGame : GameId
     , games : Dict String Game
-
-    , boardSize : BoardSized
     , showMenu : MenuState
     , tableTurn : Int
     , zoomState : ZoomState
+    , handicapEditor : HandicapEditor
     }
 
 
@@ -144,8 +149,6 @@ playingGame v ( id, game ) =
         , highlighted = Last
         , currentGame = id
         , games = updatedGames
-
-        , boardSize = BoardSized 19
         , tableTurn = 0
         , showMenu =
             if gameHasStarted then
@@ -154,8 +157,7 @@ playingGame v ( id, game ) =
             else
                 PreGame
         , zoomState = ZoomedOut
-
-        -- , boardSize =
+        , handicapEditor = NotEditingHandicap
         }
 
 
@@ -191,14 +193,14 @@ tableColor =
 -- the handicap positions
 
 
-handiCapDots : Int -> BoardSized -> List (Svg Msg)
+handiCapDots : Int -> BoardSize -> List (Svg Msg)
 handiCapDots fieldSize boardSize =
     let
         dotSized =
             dot fieldSize
     in
     case boardSize of
-        BoardSized 19 ->
+        Nineteen ->
             [ dotSized 4 4
             , dotSized 4 10
             , dotSized 4 16
@@ -210,7 +212,7 @@ handiCapDots fieldSize boardSize =
             , dotSized 16 16
             ]
 
-        BoardSized 13 ->
+        Thirteen ->
             [ dotSized 4 4
             , dotSized 4 10
             , dotSized 10 4
@@ -218,15 +220,13 @@ handiCapDots fieldSize boardSize =
             , dotSized 7 7
             ]
 
-        BoardSized 9 ->
+        Nine ->
             [ dotSized 3 3
             , dotSized 7 3
             , dotSized 3 7
             , dotSized 7 7
             ]
 
-        _ ->
-            []
 
 view : GobanApp -> Browser.Document Msg
 view app =
@@ -259,9 +259,11 @@ view app =
 
         PlayingGame gobanapp ->
             let
-              id = gobanapp.currentGame
-              game = currentGameOf gobanapp
+                id =
+                    gobanapp.currentGame
 
+                game =
+                    currentGameOf gobanapp
             in
             { title = "Goban"
             , body =
@@ -270,8 +272,8 @@ view app =
                     , El.height El.fill
                     , El.centerX
                     , El.centerY
-                    , El.inFront (viewLeftPanel gobanapp.tableTurn game.bs gobanapp.message gobanapp.highlighted ( id, game ) gobanapp.showMenu)
-                    , El.inFront (viewPanel gobanapp.tableTurn game.bs gobanapp.message gobanapp.highlighted ( id, game ) gobanapp.showMenu)
+                    , El.inFront (viewLeftPanel gobanapp.tableTurn game.boardSize gobanapp.message gobanapp.highlighted ( id, game ) gobanapp.showMenu)
+                    , El.inFront (viewPanel gobanapp.tableTurn game.boardSize gobanapp.message gobanapp.highlighted ( id, game ) gobanapp.showMenu gobanapp.handicapEditor)
                     ]
                     (viewBoardAndPanel gobanapp)
                 ]
@@ -281,8 +283,8 @@ view app =
 viewBoardAndPanel : PlayingGameModel -> Element Msg
 viewBoardAndPanel m =
     let
-      game : Game
-      game =
+        game : Game
+        game =
             currentGameOf m
     in
     El.row
@@ -293,20 +295,23 @@ viewBoardAndPanel m =
         , El.htmlAttribute (HtmlA.style "overflow" "hidden")
         , htmlAttribute (HtmlE.onDoubleClick ZoomInOut)
         ]
-        [ viewBoard m.zoomState m.tableTurn m.table m.highlighted game.moves game.bs
+        [ viewBoard m.zoomState m.tableTurn m.table m.highlighted game m.handicapEditor
 
         -- , viewPanel m.tableTurn m.boardSize m.message m.highlighted ( id, game ) m.showMenu
         ]
 
 
-viewBoard : ZoomState -> Int -> Viewport -> ViewGame -> List Move -> BoardSized -> Element Msg
-viewBoard zoomState turns t highlighted allMoves boardSize =
+viewBoard : ZoomState -> Int -> Viewport -> ViewGame -> Game -> HandicapEditor -> Element Msg
+viewBoard zoomState turns t highlighted game handicapEditor =
     let
         svgSize =
             -32 + Basics.min t.viewport.height t.viewport.width
 
+        boardSize =
+            game.boardSize
+
         bs =
-            bs2Int boardSize
+            BoardSize.toInt boardSize
 
         fieldSize =
             round (svgSize / toFloat bs + 2)
@@ -317,10 +322,21 @@ viewBoard zoomState turns t highlighted allMoves boardSize =
         moves =
             case highlighted of
                 Last ->
-                    allMoves
+                    game.moves
 
                 Highlight moveNumber ->
-                    List.take moveNumber allMoves
+                    List.take moveNumber game.moves
+
+        viewedGame =
+            { game | moves = moves }
+
+        selectedPosition =
+            case handicapEditor of
+                EditingHandicap maybePosition ->
+                    maybePosition
+
+                NotEditingHandicap ->
+                    Nothing
 
         rotation =
             turns * 90
@@ -375,7 +391,8 @@ viewBoard zoomState turns t highlighted allMoves boardSize =
                          ]
                             ++ handiCapDots fieldSize boardSize
                         )
-                        [ yunziis fieldSize <| Board.movesOf <| Game.toBoard moves boardSize
+                        [ yunziis fieldSize <| Board.movesOf <| Game.toBoard viewedGame
+                        , selectedHandicapStone fieldSize selectedPosition
                         , clickAreas fieldSize boardSize
                         , lastMove fieldSize <| ListExtra.last moves
                         ]
@@ -389,23 +406,43 @@ lastMove : Int -> Maybe Move -> Svg Msg
 lastMove fieldSize maybeMove =
     case maybeMove of
         Just move ->
-            let
-                color =
-                    Player.toString (Player.next (Move.playerOf move))
+            case Move.positionOf move of
+                Just position ->
+                    let
+                        color =
+                            Player.toString (Player.next (Move.playerOf move))
+                    in
+                    Svg.circle
+                        (onPosition fieldSize position
+                            ++ [ SvgA.r (String.fromFloat (toFloat fieldSize / 20))
+                               , SvgA.fill color
+                               ]
+                        )
+                        []
 
-                pos =
-                    Move.positionOf move
-            in
+                Nothing ->
+                    Svg.g [] []
+
+        Nothing ->
+            Svg.circle [] []
+
+
+selectedHandicapStone : Int -> Maybe Position -> Svg Msg
+selectedHandicapStone fieldSize maybePosition =
+    case maybePosition of
+        Just position ->
             Svg.circle
-                (onPosition fieldSize pos
-                    ++ [ SvgA.r (String.fromFloat (toFloat fieldSize / 20))
-                       , SvgA.fill color
+                (onPosition fieldSize position
+                    ++ [ SvgA.r (String.fromFloat (toFloat fieldSize * 0.62))
+                       , SvgA.fill "none"
+                       , SvgA.stroke "#d33"
+                       , SvgA.strokeWidth "0.18"
                        ]
                 )
                 []
 
         Nothing ->
-            Svg.circle [] []
+            Svg.g [] []
 
 
 viewPlayers : Player -> Element Msg
@@ -638,7 +675,7 @@ viewCurrentPlayer size currentPlayer =
         none
 
 
-viewLeftPanel : Int -> BoardSized -> Maybe String -> ViewGame -> IdGame -> MenuState -> Element Msg
+viewLeftPanel : Int -> BoardSize -> Maybe String -> ViewGame -> IdGame -> MenuState -> Element Msg
 viewLeftPanel turns boardSize message highlighted idGame showMenu =
     let
         undoBtn =
@@ -688,7 +725,7 @@ viewLeftPanel turns boardSize message highlighted idGame showMenu =
               -- , viewMenu turns boardSize idGame gameHasNotStarted showMenu
               -- [ viewGameButtons
               -- ,
-              viewCurrentPlayer (round (iconSize * 1.5)) (Game.toTurn moves)
+              viewCurrentPlayer (round (iconSize * 1.5)) (Game.toTurn game)
             , undoBtn -- , viewButtons turns boardSize idGame gameHasNotStarted
 
             -- ]
@@ -700,8 +737,8 @@ viewLeftPanel turns boardSize message highlighted idGame showMenu =
         ]
 
 
-viewPanel : Int -> BoardSized -> Maybe String -> ViewGame -> IdGame -> MenuState -> Element Msg
-viewPanel turns boardSize message highlighted idGame showMenu =
+viewPanel : Int -> BoardSize -> Maybe String -> ViewGame -> IdGame -> MenuState -> HandicapEditor -> Element Msg
+viewPanel turns boardSize message highlighted idGame showMenu handicapEditor =
     let
         game =
             Tuple.second idGame
@@ -734,7 +771,7 @@ viewPanel turns boardSize message highlighted idGame showMenu =
         --     , El.paddingXY 15 15
         --     ]
         -- [
-        , viewMenu turns boardSize idGame gameHasNotStarted showMenu
+        , viewMenu turns boardSize idGame gameHasNotStarted showMenu handicapEditor
 
         -- [ viewGameButtons
         -- , viewCurrentPlayer (round (iconSize * 1.5)) (Game.toTurn moves)
@@ -755,8 +792,8 @@ viewGameButtons =
         ]
 
 
-viewMenu : Int -> BoardSized -> IdGame -> Bool -> MenuState -> Element Msg
-viewMenu turns boardSize ( id, game ) gameNotStarted showMenu =
+viewMenu : Int -> BoardSize -> IdGame -> Bool -> MenuState -> HandicapEditor -> Element Msg
+viewMenu turns boardSize ( id, game ) gameNotStarted showMenu handicapEditor =
     let
         undoBtn =
             viewButton (viewIcon Icons.undoOutlined) Undo "Undo"
@@ -802,18 +839,38 @@ viewMenu turns boardSize ( id, game ) gameNotStarted showMenu =
                     , El.htmlAttribute
                         (HtmlA.style "textAlign" "center")
                     ]
-                    [ El.text (String.fromInt (bs2Int boardSize)) ]
+                    [ El.text (String.fromInt (BoardSize.toInt boardSize)) ]
                 )
                 ChangeBoardSize
                 "Change Board Size"
 
-        gameButtons =
-            if gameNotStarted then
-                [ changeBoardSizeBtn
-                ]
+        changeHandicapBtn =
+            viewButton
+                (El.el
+                    [ El.width (El.px iconSize)
+                    , El.height (El.px iconSize)
+                    , El.centerX
+                    , El.centerY
+                    ]
+                    (El.text ("H" ++ String.fromInt (Game.handicapCount game)))
+                )
+                ChangeHandicap
+                "Change fixed handicap (0 or 2–9 stones)"
+
+        handicapEditorBtn =
+            case handicapEditor of
+                NotEditingHandicap ->
+                    viewButton (El.text "↔") CustomizeHandicap "Customize handicap stone positions"
+
+                EditingHandicap _ ->
+                    viewButton (El.text "✓") FinishHandicapSetup "Finish positioning handicap stones"
+
+        handicapButtons =
+            if Game.handicapCount game > 0 then
+                [ changeHandicapBtn, handicapEditorBtn ]
 
             else
-                []
+                [ changeHandicapBtn ]
 
         rotation =
             turns * 90
@@ -844,103 +901,15 @@ viewMenu turns boardSize ( id, game ) gameNotStarted showMenu =
                 ]
 
             PreGame ->
-                [ changeBoardSizeBtn
-                , menuBtn
-                , downloadGameBtn
-                , uploadGameBtn
-                , resetGameBtn
-                , turnTableBtn
-                ]
+                [ changeBoardSizeBtn ]
+                    ++ handicapButtons
+                    ++ [ menuBtn
+                       , downloadGameBtn
+                       , uploadGameBtn
+                       , resetGameBtn
+                       , turnTableBtn
+                       ]
         )
-
-
-viewButtons : Int -> BoardSized -> IdGame -> Bool -> Element Msg
-viewButtons turns boardSize ( id, game ) gameNotStarted =
-    let
-        downloadGameBtn =
-            viewButton (viewIcon Icons.downloadOutlined) (DownloadGame (Game.toSgf game)) "Download Game"
-
-        uploadGameBtn =
-            viewButton (viewIcon Icons.uploadOutlined)
-                SelectGameFile
-                "Upload Game"
-
-        resetGameBtn =
-            viewButton
-                (viewIcon Icons.borderlessTableOutlined)
-                (ConfirmReset id)
-                "Reset Game"
-
-        turnTableBtn =
-            aButton
-                [ El.rotate (degrees (toFloat rotation))
-                , El.htmlAttribute (HtmlA.style "transition" "transform 90ms ease-in-out")
-                ]
-                (viewIcon Icons.caretUpFilled)
-                TurnBoard
-                "Turn Table"
-
-        changeBoardSizeBtn =
-            viewButton
-                (El.row
-                    [ El.width (El.px iconSize)
-                    , El.height
-                        (El.px iconSize)
-                    , El.htmlAttribute
-                        (HtmlA.style "display" "flex")
-                    , El.htmlAttribute
-                        (HtmlA.style "alignItems" "center")
-                    , El.htmlAttribute
-                        (HtmlA.style "justifyContent" "center")
-                    , El.htmlAttribute
-                        (HtmlA.style "textAlign" "center")
-                    ]
-                    [ El.text (String.fromInt (bs2Int boardSize)) ]
-                )
-                ChangeBoardSize
-                "Change Board Size"
-
-        gameButtons =
-            if gameNotStarted then
-                [ changeBoardSizeBtn
-                ]
-
-            else
-                []
-
-        -- El.column
-        --     rowAttrs
-        --     [ El.wrappedRow
-        --         rowAttrs
-        --         [ downloadGameBtn
-        --         , uploadGameBtn
-        --         ]
-        --     , El.wrappedRow
-        --         rowAttrs
-        --         [ resetGameBtn
-        --         , turnTableBtn
-        --         ]
-        --     ]
-        rotation =
-            turns * 90
-
-        rowAttrs =
-            [ El.centerX
-            , El.alignBottom
-            , El.spacing halfIconSize
-            , El.paddingEach { top = 5, right = 15, left = 15, bottom = 0 }
-            , El.width El.fill
-
-            -- , El.
-            ]
-    in
-    El.wrappedRow
-        rowAttrs
-        [ downloadGameBtn
-        , uploadGameBtn
-        , resetGameBtn
-        , turnTableBtn
-        ]
 
 
 viewButton : Element Msg -> Msg -> String -> Element Msg
@@ -988,26 +957,28 @@ onPosition fieldSize pos =
 
 yunzi : Int -> Move -> Svg Msg
 yunzi fieldSize move =
-    let
-        color =
-            Player.toString (Move.playerOf move)
+    case Move.positionOf move of
+        Just position ->
+            let
+                color =
+                    Player.toString (Move.playerOf move)
+            in
+            Svg.circle
+                (onPosition fieldSize position ++ [ SvgA.r (String.fromFloat (toFloat fieldSize / 2.0)), SvgA.fill color ])
+                []
 
-        pos =
-            Move.positionOf move
-    in
-    Svg.circle
-        (onPosition fieldSize pos ++ [ SvgA.r (String.fromFloat (toFloat fieldSize / 2.0)), SvgA.fill color ])
-        []
+        Nothing ->
+            Svg.g [] []
 
 
-clickAreas : Int -> BoardSized -> Svg Msg
+clickAreas : Int -> BoardSize -> Svg Msg
 clickAreas fieldSize boardSize =
     let
-        hoplas : Int -> BoardSized -> Int -> Svg Msg
-        hoplas fs bs row =
-            Svg.g [] (List.map (clicky fieldSize) (List.map (Tuple.pair row) (List.range 1 (bs2Int boardSize))))
+        hoplas : Int -> Svg Msg
+        hoplas row =
+            Svg.g [] (List.map (clicky fieldSize) (List.map (Tuple.pair row) (List.range 1 (BoardSize.toInt boardSize))))
     in
-    Svg.g [] (List.map (hoplas fieldSize boardSize) (List.range 1 (bs2Int boardSize)))
+    Svg.g [] (List.map hoplas (List.range 1 (BoardSize.toInt boardSize)))
 
 
 clicky : Int -> Position -> Svg Msg
@@ -1026,20 +997,20 @@ clicky fieldSize xy =
         []
 
 
-svgRows : Int -> BoardSized -> Svg Msg
+svgRows : Int -> BoardSize -> Svg Msg
 svgRows fieldSize boardSize =
     let
         bs =
-            bs2Int boardSize - 1
+            BoardSize.toInt boardSize - 1
     in
     Svg.g [] (List.map (rowLine fieldSize boardSize) (List.range 2 bs))
 
 
-svgCols : Int -> BoardSized -> Svg Msg
+svgCols : Int -> BoardSize -> Svg Msg
 svgCols fieldSize boardSize =
     let
         bs =
-            bs2Int boardSize - 1
+            BoardSize.toInt boardSize - 1
     in
     Svg.g [] (List.map (colLine fieldSize boardSize) (List.range 2 bs))
 
@@ -1060,35 +1031,35 @@ dotWithColor fieldSize color x y =
         []
 
 
-rowAt : Int -> BoardSized -> Int -> List (Svg.Attribute Msg)
+rowAt : Int -> BoardSize -> Int -> List (Svg.Attribute Msg)
 rowAt fieldSize boardSize x =
     [ SvgA.x1 (str fieldSize)
     , SvgA.y1 (str (fieldSize * x))
-    , SvgA.x2 (str (fieldSize * bs2Int boardSize))
+    , SvgA.x2 (str (fieldSize * BoardSize.toInt boardSize))
     , SvgA.y2 (str (fieldSize * x))
     ]
 
 
-rowLine : Int -> BoardSized -> Int -> Svg Msg
+rowLine : Int -> BoardSize -> Int -> Svg Msg
 rowLine fieldSize boardSize idx =
     Svg.line (List.append (rowAt fieldSize boardSize idx) [ SvgA.strokeWidth "0.5", SvgA.stroke "#2d2d2d" ]) []
 
 
-colAt : Int -> BoardSized -> Int -> List (Svg.Attribute Msg)
+colAt : Int -> BoardSize -> Int -> List (Svg.Attribute Msg)
 colAt fieldSize boardSize x =
     [ SvgA.x1 (str (fieldSize * x))
     , SvgA.x2 (str (fieldSize * x))
     , SvgA.y1 (str fieldSize)
-    , SvgA.y2 (str (fieldSize * bs2Int boardSize))
+    , SvgA.y2 (str (fieldSize * BoardSize.toInt boardSize))
     ]
 
 
-colLine : Int -> BoardSized -> Int -> Svg Msg
+colLine : Int -> BoardSize -> Int -> Svg Msg
 colLine fieldSize boardSize idx =
     Svg.line (List.append (colAt fieldSize boardSize idx) [ SvgA.strokeWidth "0.5", SvgA.stroke "#2d2d2d" ]) []
 
 
-rectangle : Int -> BoardSized -> Svg Msg
+rectangle : Int -> BoardSize -> Svg Msg
 rectangle fieldSize boardSize =
     let
         fieldStart =
@@ -1098,7 +1069,7 @@ rectangle fieldSize boardSize =
             str fieldStart
 
         end =
-            str (fieldSize * (bs2Int boardSize - 1))
+            str (fieldSize * (BoardSize.toInt boardSize - 1))
     in
     Svg.rect
         [ SvgA.x start
@@ -1112,9 +1083,9 @@ rectangle fieldSize boardSize =
         []
 
 
-currentGameOf : { a | currentGame : GameId, games : Dict String Game, boardSize : BoardSized } -> Game
+currentGameOf : { a | currentGame : GameId, games : Dict String Game } -> Game
 currentGameOf goban =
-    Maybe.withDefault (Game.fresh goban.boardSize) <| Dict.get (gameIdAsString goban.currentGame) goban.games
+    Maybe.withDefault (Game.fresh Nineteen) <| Dict.get (gameIdAsString goban.currentGame) goban.games
 
 
 
@@ -1125,6 +1096,9 @@ port enterRoom : String -> Cmd msg
 
 
 port updateGame : ( String, String ) -> Cmd msg
+
+
+port cacheGame : ( String, String ) -> Cmd msg
 
 
 port loadGame : (( String, String ) -> msg) -> Sub msg
@@ -1149,6 +1123,7 @@ type Msg
       -- | Handicap
     | TimedMoveAt Position Time.Posix
     | Pass
+    | TimedPass Time.Posix
     | Undo
     | Load ( String, String )
     | Highlighting ViewGame
@@ -1160,6 +1135,9 @@ type Msg
     | ResetGame ( String, Bool )
     | TurnBoard
     | ChangeBoardSize
+    | ChangeHandicap
+    | CustomizeHandicap
+    | FinishHandicapSetup
     | ShowMenu
     | TriggerDelayedZoom
     | ZoomInOnBoard
@@ -1179,7 +1157,7 @@ nextMenuState gameStarted thisState =
                 Visible
 
             else
-                Hidden
+                PreGame
 
         Visible ->
             Hidden
@@ -1228,46 +1206,89 @@ update msg app =
             case msg of
                 Load ( id, sgf ) ->
                     let
-                        newGame =
-                            case Parser.run Game.fromSgf sgf of
-                                Ok aGame ->
-                                    aGame
+                        parseResult =
+                            if String.isEmpty (String.trim sgf) then
+                                Ok (Game.fresh Nineteen)
 
-                                Err _ ->
-                                    Game.fresh (BoardSized 19)
+                            else
+                                Parser.run Game.fromSgf sgf
+
+                        newGame =
+                            Result.withDefault (Game.fresh Nineteen) parseResult
+
+                        viewingModel =
+                            case parseResult of
+                                Ok _ ->
+                                    goban
+
+                                Err errors ->
+                                    { goban | message = Just ("Could not restore the saved SGF: " ++ Parser.deadEndsToString errors) }
 
                         newAppState =
-                            playingGame goban ( GameId id, newGame )
+                            playingGame viewingModel ( GameId id, newGame )
+
+                        canonicalSgf =
+                            Game.toString (Game.toSgf newGame)
+
+                        cacheCommand =
+                            case parseResult of
+                                Ok _ ->
+                                    cacheGame ( id, canonicalSgf )
+
+                                Err _ ->
+                                    Cmd.none
                     in
-                    ( newAppState, Cmd.none )
+                    ( newAppState, cacheCommand )
 
                 _ ->
                     ( app, Cmd.none )
 
         PlayingGame goban ->
             let
-                game  =
+                game =
                     currentGameOf goban
 
                 moves =
                     game.moves
-
-                boardSize =
-                    game.bs
-
-                l =
-                    Debug.log "boardSize" boardSize
             in
             case msg of
                 MoveAt coordinate ->
-                    ( PlayingGame goban, Task.perform (TimedMoveAt coordinate) Time.now )
+                    case goban.handicapEditor of
+                        NotEditingHandicap ->
+                            ( PlayingGame goban, Task.perform (TimedMoveAt coordinate) Time.now )
+
+                        EditingHandicap Nothing ->
+                            if List.member coordinate (Game.handicapPositions game) then
+                                ( PlayingGame { goban | handicapEditor = EditingHandicap (Just coordinate), message = Just "Choose a new position for this handicap stone." }, Cmd.none )
+
+                            else
+                                ( PlayingGame { goban | message = Just "Select a handicap stone first." }, Cmd.none )
+
+                        EditingHandicap (Just selectedPosition) ->
+                            if coordinate == selectedPosition then
+                                ( PlayingGame { goban | handicapEditor = EditingHandicap Nothing, message = Nothing }, Cmd.none )
+
+                            else if List.member coordinate (Game.handicapPositions game) then
+                                ( PlayingGame { goban | handicapEditor = EditingHandicap (Just coordinate), message = Just "Choose a new position for this handicap stone." }, Cmd.none )
+
+                            else
+                                let
+                                    newGame =
+                                        Game.moveHandicapStone selectedPosition coordinate game
+
+                                    newGoban =
+                                        updatePlayingGame goban newGame
+                                in
+                                ( PlayingGame { newGoban | handicapEditor = EditingHandicap Nothing, message = Nothing }
+                                , notify ( goban.currentGame, newGame )
+                                )
 
                 TimedMoveAt coordinate time ->
                     let
                         move =
-                            Move.fromPlayerAndPositionAndTime (Game.toTurn moves) coordinate time
+                            Move.fromPlayerAndPositionAndTime (Game.toTurn game) coordinate time
                     in
-                    case Board.play move (Game.toBoard moves boardSize) of
+                    case Board.play move (Game.toBoard game) of
                         Ok board ->
                             let
                                 newGame =
@@ -1276,7 +1297,9 @@ update msg app =
                                 newAppState =
                                     updatePlayingGame goban newGame
                             in
-                            ( PlayingGame { newAppState | message = Nothing }, notify ( goban.currentGame, newGame ) )
+                            ( PlayingGame { newAppState | message = Nothing, handicapEditor = NotEditingHandicap, showMenu = Visible }
+                            , notify ( goban.currentGame, newGame )
+                            )
 
                         Err reason ->
                             ( PlayingGame { goban | message = Just (Board.insertionFailureToString reason) }
@@ -1284,8 +1307,19 @@ update msg app =
                             )
 
                 Pass ->
-                    -- TODO
-                    ( PlayingGame goban, notify ( goban.currentGame, game ) )
+                    ( PlayingGame goban, Task.perform TimedPass Time.now )
+
+                TimedPass time ->
+                    let
+                        newGame =
+                            Game.makeMove game (Move.passAt (Game.toTurn game) time)
+
+                        newGoban =
+                            updatePlayingGame goban newGame
+                    in
+                    ( PlayingGame { newGoban | message = Nothing, showMenu = Visible }
+                    , notify ( goban.currentGame, newGame )
+                    )
 
                 Undo ->
                     let
@@ -1295,25 +1329,65 @@ update msg app =
                         newGoban =
                             updatePlayingGame goban newGame
                     in
-                    ( PlayingGame newGoban, notify ( goban.currentGame, newGame ) )
+                    ( PlayingGame
+                        { newGoban
+                            | showMenu =
+                                if Game.isStarted newGame then
+                                    Visible
+
+                                else
+                                    PreGame
+                        }
+                    , notify ( goban.currentGame, newGame )
+                    )
 
                 Resize ->
                     ( PlayingGame goban, Task.perform UpdateViewport Bdom.getViewport )
 
                 Load ( id, sgf ) ->
-                    let
-                        newGame =
-                            case Parser.run Game.fromSgf sgf of
-                                Ok aGame ->
-                                    aGame
+                    case Parser.run Game.fromSgf sgf of
+                        Ok newGame ->
+                            let
+                                newAppState =
+                                    updatePlayingGame goban newGame
 
-                                Err _ ->
-                                    game
+                                loadedHandicapEditor =
+                                    if Game.isStarted newGame then
+                                        NotEditingHandicap
 
-                        newAppState =
-                            updatePlayingGame goban newGame
-                    in
-                    ( PlayingGame newAppState, Cmd.none )
+                                    else
+                                        case goban.handicapEditor of
+                                            EditingHandicap (Just selectedPosition) ->
+                                                if List.member selectedPosition (Game.handicapPositions newGame) then
+                                                    goban.handicapEditor
+
+                                                else
+                                                    EditingHandicap Nothing
+
+                                            _ ->
+                                                goban.handicapEditor
+
+                                canonicalSgf =
+                                    Game.toString (Game.toSgf newGame)
+                            in
+                            ( PlayingGame
+                                { newAppState
+                                    | handicapEditor = loadedHandicapEditor
+                                    , message = Nothing
+                                    , showMenu =
+                                        if Game.isStarted newGame then
+                                            Visible
+
+                                        else
+                                            PreGame
+                                }
+                            , cacheGame ( id, canonicalSgf )
+                            )
+
+                        Err errors ->
+                            ( PlayingGame { goban | message = Just ("Could not load SGF: " ++ Parser.deadEndsToString errors) }
+                            , Cmd.none
+                            )
 
                 Highlighting index ->
                     ( PlayingGame { goban | highlighted = index }, Cmd.none )
@@ -1325,11 +1399,10 @@ update msg app =
                     ( PlayingGame goban
                     , Cmd.batch
                         [ Select.file
-                            [ -- "text/sgf"
-                              -- ,
-                              "text/plain"
-
-                            -- , "text/*"
+                            [ ".sgf"
+                            , "application/x-go-sgf"
+                            , "application/sgf"
+                            , "text/plain"
                             ]
                             GameFileSelected
                         ]
@@ -1339,20 +1412,31 @@ update msg app =
                     ( PlayingGame goban, Task.perform GameFileUploaded (File.toString sgfFile) )
 
                 GameFileUploaded sgf ->
-                    let
-                        newGame =
-                            case Parser.run Game.fromSgf sgf of
-                                Ok aGame ->
-                                    aGame
+                    case Parser.run Game.fromSgf sgf of
+                        Ok newGame ->
+                            let
+                                newAppState =
+                                    updatePlayingGame goban newGame
+                            in
+                            ( PlayingGame
+                                { newAppState
+                                    | handicapEditor = NotEditingHandicap
+                                    , highlighted = Last
+                                    , message = Nothing
+                                    , showMenu =
+                                        if Game.isStarted newGame then
+                                            Visible
 
-                                Err _ ->
-                                    game
+                                        else
+                                            PreGame
+                                }
+                            , notify ( goban.currentGame, newGame )
+                            )
 
-                        newAppState =
-                            updatePlayingGame goban newGame
-                    in
-                    -- TODO add new id generation
-                    ( PlayingGame newAppState, notify ( goban.currentGame, newGame ) )
+                        Err errors ->
+                            ( PlayingGame { goban | message = Just ("Could not import SGF: " ++ Parser.deadEndsToString errors) }
+                            , Cmd.none
+                            )
 
                 ConfirmReset (GameId id) ->
                     ( PlayingGame goban, Cmd.batch [ confirmReset id ] )
@@ -1362,15 +1446,16 @@ update msg app =
                     -- Ok shouldReset ->
                     if shouldReset then
                         let
-                            currentgame = currentGameOf goban
+                            currentgame =
+                                currentGameOf goban
 
                             newGame =
-                                Game.fresh currentgame.bs
+                                Game.fresh currentgame.boardSize
 
                             newAppState =
                                 updatePlayingGame goban newGame
                         in
-                        ( PlayingGame newAppState, notify ( goban.currentGame, newGame ) )
+                        ( PlayingGame { newAppState | handicapEditor = NotEditingHandicap, showMenu = PreGame }, notify ( goban.currentGame, newGame ) )
 
                     else
                         -- _ ->
@@ -1404,28 +1489,59 @@ update msg app =
                     ( PlayingGame { goban | tableTurn = nextTableTurn }, Cmd.none )
 
                 ChangeBoardSize ->
-                    let
-                        cgame =
-                            currentGameOf goban
-                        nextBoardSize =
-                            case cgame.bs of
-                                BoardSized 9 ->
-                                    BoardSized 13
+                    if Game.isStarted game then
+                        ( PlayingGame goban, Cmd.none )
 
-                                BoardSized 13 ->
-                                    BoardSized 19
+                    else
+                        let
+                            newGame =
+                                Game.setBoardSize (BoardSize.next game.boardSize) game
 
-                                BoardSized 19 ->
-                                    BoardSized 9
-
-                                _ ->
-                                    BoardSized 19
-
-                        newGame = { cgame | bs = nextBoardSize }
-                        newAppState =
+                            newAppState =
                                 updatePlayingGame goban newGame
-                    in
-                    ( PlayingGame { newAppState | boardSize = nextBoardSize }, Cmd.none )
+                        in
+                        ( PlayingGame { newAppState | handicapEditor = NotEditingHandicap, message = Nothing }
+                        , notify ( goban.currentGame, newGame )
+                        )
+
+                ChangeHandicap ->
+                    if Game.isStarted game then
+                        ( PlayingGame goban, Cmd.none )
+
+                    else
+                        let
+                            newGame =
+                                Game.setHandicapCount (Game.nextHandicapCount game) game
+
+                            newAppState =
+                                updatePlayingGame goban newGame
+                        in
+                        ( PlayingGame { newAppState | handicapEditor = NotEditingHandicap, message = Nothing }
+                        , notify ( goban.currentGame, newGame )
+                        )
+
+                CustomizeHandicap ->
+                    if Game.isStarted game || Game.handicapCount game == 0 then
+                        ( PlayingGame goban, Cmd.none )
+
+                    else
+                        let
+                            newGame =
+                                Game.startCustomHandicap game
+
+                            newAppState =
+                                updatePlayingGame goban newGame
+                        in
+                        ( PlayingGame
+                            { newAppState
+                                | handicapEditor = EditingHandicap Nothing
+                                , message = Just "Select a handicap stone, then choose its new position."
+                            }
+                        , Cmd.none
+                        )
+
+                FinishHandicapSetup ->
+                    ( PlayingGame { goban | handicapEditor = NotEditingHandicap, message = Nothing }, Cmd.none )
 
                 ShowMenu ->
                     ( PlayingGame { goban | showMenu = nextMenuState (0 < List.length moves) goban.showMenu }, Cmd.none )

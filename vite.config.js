@@ -1,19 +1,18 @@
 import { defineConfig } from "vite";
-import elmPlugin from "vite-plugin-elm";
-
-
-const isProdution = process.env.NODE_ENV === 'production';
+import { plugin as elmPlugin } from "vite-plugin-elm";
 
 export default defineConfig({
   plugins: [
     elmPlugin(),
   ],
-  define: {
-    // SNOWPACK_PUBLIC_CABLE_URL: isProdution
-    //   ? 'wss://shoutan.herokuapp.com/cable/'
-    //   : 'ws://localhost:3000/cable/',
-
-  },
   root: "src",
+  build: {
+    outDir: "../dist",
+    emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        assetFileNames: "assets/[name][extname]",
+      },
+    },
+  },
 });
-

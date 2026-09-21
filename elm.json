@@ -18,7 +18,6 @@
             "elm/time": "1.0.0",
             "elm/url": "1.0.0",
             "elm-community/list-extra": "8.2.4",
-            "hmsk/elm-vite-plugin-helper": "1.0.1",
             "lemol/ant-design-icons-elm-ui": "1.0.0",
             "mdgriffith/elm-ui": "1.1.8",
             "pilatch/flip": "1.0.0"

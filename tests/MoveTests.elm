@@ -31,6 +31,14 @@ suite =
                 \_ ->
                     Expect.equal (Parser.run Move.fromSgf "B[fa]DT[123]")
                         (Result.Ok (Move.fromPlayerAndPositionAndTime Player.Black ( 6, 1 ) (Time.millisToPosix 123)))
+            , test "pass" <|
+                \_ ->
+                    Expect.equal (Parser.run Move.fromSgf "B[]")
+                        (Result.Ok (Move.pass Player.Black))
+            , test "timed pass" <|
+                \_ ->
+                    Expect.equal (Parser.run Move.fromSgf "W[]DT[456]")
+                        (Result.Ok (Move.passAt Player.White (Time.millisToPosix 456)))
             ]
         , describe "toSgf"
             [ test "normal" <|
@@ -41,5 +49,9 @@ suite =
                 \_ ->
                     Expect.equal (Move.toSgf (Move.fromPlayerAndPositionAndTime Player.White ( 6, 1 ) (Time.millisToPosix 123)))
                         "W[fa]DT[123]"
+            , test "timed pass" <|
+                \_ ->
+                    Expect.equal (Move.toSgf (Move.passAt Player.Black (Time.millisToPosix 456)))
+                        "B[]DT[456]"
             ]
         ]

@@ -1,10 +1,8 @@
 module Board exposing
     ( Board
-    , BoardSized(..)
     , InsertionFailure(..)
     , InsertionResult
     , applyPlay
-    , bs2Int
     , capture
     , fromSizeStonesCaptures
     , get
@@ -28,15 +26,6 @@ import Player exposing (Player)
 import Position exposing (Position)
 import Result exposing (andThen)
 import Set exposing (Set)
-
-
-type BoardSized
-    = BoardSized Int
-
-
-bs2Int : BoardSized -> Int
-bs2Int (BoardSized size) =
-    size
 
 
 type alias InsertionResult =
@@ -123,11 +112,16 @@ movesOf (Board { stones }) =
 
 play : Move -> Board -> InsertionResult
 play move board =
-    isPositionOnBoard (Move.positionOf move) board
-        |> andThen (\_ -> isFree board (Move.positionOf move))
-        |> andThen (\_ -> capture board move)
-        |> andThen (isAlive move)
-        |> andThen Result.Ok
+    case Move.positionOf move of
+        Nothing ->
+            Result.Err (Unspecified "A pass does not place a stone")
+
+        Just position ->
+            isPositionOnBoard position board
+                |> andThen (\_ -> isFree board position)
+                |> andThen (\_ -> capture board move)
+                |> andThen (isAlive move)
+                |> andThen Result.Ok
 
 
 applyPlay : Move -> Board -> Board
@@ -166,12 +160,19 @@ isFree (Board { stones }) coordinate =
 
 capture : Board -> Move -> Result InsertionFailure Board
 capture board move =
+    case Move.positionOf move of
+        Nothing ->
+            Result.Err (Unspecified "A pass cannot capture")
+
+        Just position ->
+            captureAt board move position
+
+
+captureAt : Board -> Move -> Position -> Result InsertionFailure Board
+captureAt board move position =
     let
         p =
             Move.playerOf move
-
-        position =
-            Move.positionOf move
 
         x =
             Position.x position
@@ -226,15 +227,20 @@ capture board move =
 
 isAlive : Move -> Board -> Result InsertionFailure Board
 isAlive move board =
-    let
-        group =
-            groupAt (Move.positionOf move) board
-    in
-    if Set.size group.liberties == 0 then
-        Result.Err Suicide
+    case Move.positionOf move of
+        Nothing ->
+            Result.Err (Unspecified "A pass has no group")
 
-    else
-        Result.Ok board
+        Just position ->
+            let
+                group =
+                    groupAt position board
+            in
+            if Set.size group.liberties == 0 then
+                Result.Err Suicide
+
+            else
+                Result.Ok board
 
 
 get : Position -> Board -> Maybe Player
@@ -248,7 +254,12 @@ get pos (Board { stones }) =
 
 put : Move -> Board -> Board
 put move (Board board) =
-    Board { board | stones = Dict.insert (Move.positionOf move) (Move.playerOf move) board.stones }
+    case Move.positionOf move of
+        Just position ->
+            Board { board | stones = Dict.insert position (Move.playerOf move) board.stones }
+
+        Nothing ->
+            Board board
 
 
 

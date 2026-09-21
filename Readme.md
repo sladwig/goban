@@ -10,6 +10,14 @@ This is way from done, but it's functional and is being used almost daily, and t
 See Todo for planned features and current progress.
 
 
+Development
+===========
+
+Install dependencies with `yarn install`, then start the app with `yarn dev`.
+The development server connects to `ws://localhost:3000/cable/` by default.
+Set `VITE_CABLE_URL` to use a different ActionCable endpoint.
+
+
 Thanks
 ======
 

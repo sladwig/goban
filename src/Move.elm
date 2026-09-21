@@ -5,6 +5,8 @@ module Move exposing
     , fromPlayerAndPosition
     , fromPlayerAndPositionAndTime
     , fromSgf
+    , pass
+    , passAt
     , playerOf
     , positionOf
     , toSgf
@@ -30,6 +32,10 @@ type Move
         { player : Player
         , position : Position
         }
+    | Pass
+        { player : Player
+        , at : Maybe Time.Posix
+        }
 
 
 playerOf : Move -> Player
@@ -41,15 +47,21 @@ playerOf move =
         Normal { player } ->
             player
 
+        Pass { player } ->
+            player
 
-positionOf : Move -> Position
+
+positionOf : Move -> Maybe Position
 positionOf move =
     case move of
         Timed { position } ->
-            position
+            Just position
 
         Normal { position } ->
-            position
+            Just position
+
+        Pass _ ->
+            Nothing
 
 
 toString : Move -> String
@@ -60,6 +72,17 @@ toString move =
 
         Normal m ->
             Player.toString m.player ++ Position.toString m.position
+
+        Pass m ->
+            Player.toString m.player
+                ++ " pass"
+                ++ (case m.at of
+                        Just at ->
+                            "@" ++ String.fromInt (Time.posixToMillis at)
+
+                        Nothing ->
+                            ""
+                   )
 
 
 encode : Move -> E.Value
@@ -78,6 +101,20 @@ encode move =
                 , ( "position", Position.encode m.position )
                 ]
 
+        Pass m ->
+            E.object
+                ([ ( "player", Player.encode m.player )
+                 , ( "pass", E.bool True )
+                 ]
+                    ++ (case m.at of
+                            Just at ->
+                                [ ( "at", E.int (Time.posixToMillis at) ) ]
+
+                            Nothing ->
+                                []
+                       )
+                )
+
 
 fromPlayerAndPosition : Player -> Position -> Move
 fromPlayerAndPosition player position =
@@ -87,6 +124,16 @@ fromPlayerAndPosition player position =
 fromPlayerAndPositionAndTime : Player -> Position -> Time.Posix -> Move
 fromPlayerAndPositionAndTime player position at =
     Timed { player = player, position = position, at = at }
+
+
+pass : Player -> Move
+pass player =
+    Pass { player = player, at = Nothing }
+
+
+passAt : Player -> Time.Posix -> Move
+passAt player at =
+    Pass { player = player, at = Just at }
 
 
 decoder : Decoder Move
@@ -111,6 +158,17 @@ toSgf move =
         Normal m ->
             Player.toSgf (.player m) ++ "[" ++ Position.toSgf (.position m) ++ "]"
 
+        Pass m ->
+            Player.toSgf m.player
+                ++ "[]"
+                ++ (case m.at of
+                        Just at ->
+                            "DT[" ++ String.fromInt (Time.posixToMillis at) ++ "]"
+
+                        Nothing ->
+                            ""
+                   )
+
 
 timefromSgf : Parser Time.Posix
 timefromSgf =
@@ -118,14 +176,20 @@ timefromSgf =
         |= Parser.int
 
 
-fromParsing : Player -> Position -> Maybe Time.Posix -> Move
-fromParsing p pos a =
-    case a of
-        Just at ->
-            fromPlayerAndPositionAndTime p pos at
+fromParsing : Player -> Maybe Position -> Maybe Time.Posix -> Move
+fromParsing player maybePosition maybeTime =
+    case ( maybePosition, maybeTime ) of
+        ( Just position, Just at ) ->
+            fromPlayerAndPositionAndTime player position at
 
-        Nothing ->
-            fromPlayerAndPosition p pos
+        ( Just position, Nothing ) ->
+            fromPlayerAndPosition player position
+
+        ( Nothing, Just at ) ->
+            passAt player at
+
+        ( Nothing, Nothing ) ->
+            pass player
 
 
 fromSgf : Parser Move
@@ -133,7 +197,10 @@ fromSgf =
     Parser.succeed fromParsing
         |= Player.fromSgf
         |. Parser.symbol "["
-        |= Position.fromSgf
+        |= Parser.oneOf
+            [ Parser.map Just Position.fromSgf
+            , Parser.succeed Nothing
+            ]
         |. Parser.symbol "]"
         |= Parser.oneOf
             [ Parser.succeed Just

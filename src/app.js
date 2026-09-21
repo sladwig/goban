@@ -24,12 +24,22 @@ App.ports.updateGame.subscribe(([game, sgf]) => {
   Games.set(game, sgf).then(() => BroadCast.to(game, sgf));
 });
 
-App.ports.confirmReset.subscribe((game) => {
-  const reseting  = window.confirm('Reset game?')
-  App.ports.resetGame.send([game, true]);
+App.ports.cacheGame.subscribe(([game, sgf]) => {
+  Games.set(game, sgf);
 });
 
-App.cable = ActionCable.createConsumer(window.cableUrl);
+App.ports.confirmReset.subscribe((game) => {
+  const shouldReset = window.confirm('Reset game?');
+  App.ports.resetGame.send([game, shouldReset]);
+});
+
+const cableUrl =
+  import.meta.env.VITE_CABLE_URL ||
+  (import.meta.env.PROD
+    ? 'wss://shoutan.da-sh.it/cable/'
+    : 'ws://localhost:3000/cable/');
+
+App.cable = ActionCable.createConsumer(cableUrl);
 
 var connectedRooms = new Set();
 var BroadCast = {
@@ -76,7 +86,6 @@ var BroadCast = {
         { channel: 'GameChannel', game },
           BroadCast.onData(game, ({ sgf }) => {
           App.ports.loadGame.send([game, sgf]);
-          Games.set(game, sgf);
         }),
       ),
     );

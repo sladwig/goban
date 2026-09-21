@@ -1,5 +1,4 @@
 {
-  "name:": "goban",
   "description": "Elm Go - The Game of Go online",
   "scripts": {
     "postinstall": "elm-tooling install",
@@ -9,10 +8,9 @@
     "serve": "vite preview",
     "lint": "elm-review",
     "test": "elm-test-rs",
-    "upload": "surge build goban.surge.sh"
+    "upload": "surge dist goban.surge.sh"
   },
   "devDependencies": {
-    "@rollup/plugin-replace": "^5.0.5",
     "elm-review": "^2.10.2",
     "elm-tooling": "^1.14.0",
     "surge": "^0.23.1",
