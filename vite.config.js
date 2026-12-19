@@ -1,5 +1,5 @@
 import { defineConfig } from "vite";
-import elmPlugin from "vite-plugin-elm";
+import { plugin as elmPlugin } from "vite-plugin-elm";
 
 
 const isProdution = process.env.NODE_ENV === 'production';
@@ -15,5 +15,9 @@ export default defineConfig({
 
   },
   root: "src",
+  build: {
+    outDir: "../build",
+    emptyOutDir: true,
+  },
 });
 

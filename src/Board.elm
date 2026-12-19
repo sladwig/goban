@@ -20,7 +20,6 @@ module Board exposing
     , toString
     )
 
-import Debug
 import Dict exposing (Dict)
 import Flip exposing (flip)
 import Move exposing (Move(..))

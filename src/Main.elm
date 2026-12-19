@@ -11,7 +11,6 @@ import Browser
 import Browser.Dom as Bdom exposing (Viewport)
 import Browser.Events as BrowserE
 import Browser.Navigation as Nav
-import Debug
 import Dict exposing (Dict)
 import Element as El exposing (Element, alignBottom, alignLeft, alignRight, alignTop, centerX, centerY, clip, clipX, clipY, column, el, height, htmlAttribute, moveDown, moveUp, none, padding, paddingEach, paddingXY, px, rgb255, rgba255, rotate, row, scrollbarX, scrollbarY, scrollbars, spaceEvenly, spacing, spacingXY, text, width, wrappedRow)
 import Element.Background as Background
@@ -1254,9 +1253,6 @@ update msg app =
 
                 boardSize =
                     game.bs
-
-                l =
-                    Debug.log "boardSize" boardSize
             in
             case msg of
                 MoveAt coordinate ->

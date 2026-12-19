@@ -36,7 +36,7 @@ parse input =
 
 parseWithDefault : String -> Board
 parseWithDefault input =
-    case Debug.log "parsedefault" (parse input) of
+    case parse input of
         Err _ ->
             Board.square 1
 

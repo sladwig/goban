@@ -81,7 +81,7 @@ toString (Sgf sgf) =
 
 readFromGameInfos : GameInfos -> String -> Maybe String
 readFromGameInfos infos attr =
-    case Debug.log "ja nuuuu: " (List.filter (\i -> i.attribute == attr) infos) of
+    case List.filter (\i -> i.attribute == attr) infos of
         [ { value } ] ->
             Just value
 
@@ -98,7 +98,7 @@ fromParsing i m =
     let
         boardSize : BoardSized
         boardSize =
-            case Debug.log "readFromGameINFOOOOOOOOO" (readFromGameInfos (Debug.log "iii" i) "SZ") of
+            case readFromGameInfos i "SZ" of
                 Just size ->
                     BoardSized
                         (case String.toInt size of
